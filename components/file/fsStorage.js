@@ -1,6 +1,8 @@
 // file: components/file/fsStorage.js
 'use client';
 
+import { mergeCadFS } from '@/lib/mergeCadFS';
+
 const LS_KEY = 'cadsite_fs_v1';
 
 function safeParse(s, fallback) {
@@ -146,5 +148,7 @@ export async function saveFSToServer(next) {
   });
   const j = await res.json().catch(() => null);
   if (!res.ok || !j?.ok) throw new Error(j?.reason || 'server save failed');
-  return true;
+  return j.data ?? mergeCadFS({ folders: [] }, next);
 }
+
+export { mergeCadFS };

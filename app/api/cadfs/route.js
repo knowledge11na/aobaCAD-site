@@ -3,20 +3,40 @@ import { NextResponse } from 'next/server';
 import { readCadFS, writeCadFS } from '@/lib/cadfsStore';
 
 export async function GET() {
-  const data = await readCadFS();
-  return NextResponse.json({ ok: true, data });
+  try {
+    const data = await readCadFS();
+    return NextResponse.json({ ok: true, data });
+  } catch (e) {
+    return NextResponse.json(
+      { ok: false, reason: String(e?.message ?? e) },
+      { status: 500 }
+    );
+  }
 }
 
 export async function PUT(req) {
+  let body;
   try {
-    const body = await req.json();
-    const data = body?.data ?? body; // {data: fs} でも fs直でもOK
-    await writeCadFS(data);
-    return NextResponse.json({ ok: true });
+    body = await req.json();
   } catch (e) {
     return NextResponse.json(
       { ok: false, reason: String(e?.message ?? e) },
       { status: 400 }
+    );
+  }
+
+  const data = body?.data ?? body;
+  if (!data || typeof data !== 'object' || !Array.isArray(data.folders)) {
+    return NextResponse.json({ ok: false, reason: 'invalid payload' }, { status: 400 });
+  }
+
+  try {
+    const merged = await writeCadFS(data);
+    return NextResponse.json({ ok: true, data: merged });
+  } catch (e) {
+    return NextResponse.json(
+      { ok: false, reason: String(e?.message ?? e) },
+      { status: 500 }
     );
   }
 }

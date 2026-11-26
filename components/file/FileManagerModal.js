@@ -8,6 +8,7 @@ import {
   deleteFile,
   deleteFolder,
   loadFS,
+  mergeCadFS,
   overwriteFile,
   renameFolder,
   saveFS,
@@ -229,7 +230,7 @@ export default function FileManagerModal({
             <div className="flex items-end justify-between gap-3 flex-wrap">
               <div>
                 <div className="text-xs font-semibold text-gray-600">ファイル（{activeFolder?.name || ''}）</div>
-                <div className="text-[11px] text-gray-500">※ ブラウザ保存（localStorage）</div>
+                <div className="text-[11px] text-gray-500">ブラウザ保存に加え、サーバーと同期して端末間で共有できます</div>
               </div>
 
               {mode === 'save' ? (
@@ -377,14 +378,20 @@ export default function FileManagerModal({
   type="button"
   onClick={async () => {
     try {
-      await saveFSToServer(fs);
-      alert('サーバへ同期しました');
+      const merged = await saveFSToServer(fs);
+      setFS(merged);
+      const result = saveFS(merged);
+      if (!result?.ok) {
+        alert(`サーバーには保存しましたが、この端末の保存に失敗しました：${result?.reason || 'unknown'}`);
+        return;
+      }
+      alert('サーバーへ追加保存しました');
     } catch (e) {
       alert(`サーバ同期失敗: ${String(e?.message ?? e)}`);
     }
   }}
 >
-  サーバへ同期（保存）
+  サーバーへ追加保存
 </button>
 
 <button
@@ -393,17 +400,21 @@ export default function FileManagerModal({
   onClick={async () => {
     try {
       const remote = await loadFSFromServer();
-      // ローカルも更新（スマホでも「次回オフライン」で見れる）
-      setFS(remote);
-      saveFS(remote);
-      setActiveFolderId(remote?.folders?.[0]?.id ?? null);
-      alert('サーバから同期しました');
+      const merged = mergeCadFS(remote, fs);
+      setFS(merged);
+      const result = saveFS(merged);
+      if (!result?.ok) {
+        alert(`サーバーのデータは読み込みましたが、この端末への保存に失敗しました：${result?.reason || 'unknown'}`);
+        return;
+      }
+      setActiveFolderId((current) => current ?? merged?.folders?.[0]?.id ?? null);
+      alert('サーバーと統合して読み込みました');
     } catch (e) {
       alert(`サーバ読込失敗: ${String(e?.message ?? e)}`);
     }
   }}
 >
-  サーバから同期（読込）
+  サーバーと統合して読み込み
 </button>
 
             </div>
@@ -411,7 +422,7 @@ export default function FileManagerModal({
         </div>
 
         <div className="border-t px-4 py-3 text-[11px] text-gray-500 bg-white">
-          今はブラウザ保存です。エクスポート/インポートで端末間共有できます。次の段階で「サーバに保存 → スマホで同じフォルダを見る」に拡張できます。
+          サーバーへの保存は既存データを消さずに追加します。別の端末では「サーバーと統合して読み込み」を押すと、サーバーと端末内のデータをまとめて表示します。
         </div>
       </div>
     </div>
