@@ -2367,15 +2367,20 @@ if (norm.length < 3) {
   const sy = Math.max(1, (bb?.max.y ?? 0) - (bb?.min.y ?? 0));
   const sz = Math.max(1, (bb?.max.z ?? 0) - (bb?.min.z ?? 0));
 
-  // 「0,0に即配置」＝ 左下角が原点に来るように pivot を min 側に寄せる
-  const pivot = [-(bb?.min.x ?? 0), -(bb?.min.y ?? 0), -(bb?.min.z ?? 0)];
+  // 「0,0に即配置」＝ ジオメトリの最小値をオフセットで打ち消す
+  // ジオメトリの min が (minX, minY, minZ) なら、position で -min 分引く
+  const minX = bb?.min.x ?? 0;
+  const minY = bb?.min.y ?? 0;
+  const minZ = bb?.min.z ?? 0;
+  const pivot = [minX, minY, minZ];
+  const positionOffset = [-minX, -minY, -minZ];
 
   add('plate', {
     name: plate?.name ?? 'plate',
     __geometry: geo,          // ✅ EditorCanvas が最優先で描く
     size: [sx, sy, sz],       // ✅ pivot/UI 用（inspectorなど）
     pivot,
-    position: [0, 0, 0],
+    position: positionOffset,
     rotation: [0, 0, 0],
     color: '#bfbfbf',
 
