@@ -2358,22 +2358,27 @@ if (norm.length < 3) {
   // Extrude は +Z 方向に厚みが出るので、厚みを Y にしたいなら回す
   geo.rotateX(-Math.PI / 2);
 
+  // スケッチの (0, 0) がジオメトリ内のどこに来ているかを追跡
+  // rotateX(-PI/2) 後、スケッチの (0, 0, z) は geo内で (0, -z, 0) になる
+  // つまり、スケッチ原点のZ成分（厚み方向）がY座標になる
+  const originInGeo = new THREE.Vector3(0, 0, 0);
+  originInGeo.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+  
+  // geo.translate でジオメトリを移動させて、スケッチ原点がワールド(0,0,0)に来るようにする
+  geo.translate(-originInGeo.x, -originInGeo.y, -originInGeo.z);
+
   geo.computeBoundingBox();
   geo.computeVertexNormals();
 
-  // bbox から size/pivot を作る（鋼材追加と同じ “外形箱” 用）
+  // bbox から size を計算
   const bb = geo.boundingBox;
   const sx = Math.max(1, (bb?.max.x ?? 0) - (bb?.min.x ?? 0));
   const sy = Math.max(1, (bb?.max.y ?? 0) - (bb?.min.y ?? 0));
   const sz = Math.max(1, (bb?.max.z ?? 0) - (bb?.min.z ?? 0));
 
-  // 「0,0に即配置」＝ ジオメトリの最小値をオフセットで打ち消す
-  // ジオメトリの min が (minX, minY, minZ) なら、position で -min 分引く
-  const minX = bb?.min.x ?? 0;
-  const minY = bb?.min.y ?? 0;
-  const minZ = bb?.min.z ?? 0;
-  const pivot = [minX, minY, minZ];
-  const positionOffset = [-minX, -minY, -minZ];
+  // スケッチの (0, 0) がワールド (0, 0, 0) に来るようにセット
+  const pivot = [0, 0, 0];
+  const positionOffset = [0, 0, 0];
 
   add('plate', {
     name: plate?.name ?? 'plate',
