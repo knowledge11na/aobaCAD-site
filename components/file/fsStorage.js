@@ -4,21 +4,52 @@
 import { mergeCadFS } from '@/lib/mergeCadFS';
 
 const LS_KEY = 'cadsite_fs_v1';
+const DB_NAME = 'cadsite_fs';
+const STORE_NAME = 'drawings';
 
-function safeParse(s, fallback) {
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = window.indexedDB.open(DB_NAME, 1);
+    let blocked = false;
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME);
+    request.onsuccess = () => {
+      if (blocked) request.result.close();
+      else resolve(request.result);
+    };
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error('IndexedDB を開けません。他のタブを閉じてください。'));
+    };
+  });
+}
+
+async function accessDatabase(mode, operation) {
+  const db = await openDatabase();
   try {
-    const v = JSON.parse(s);
-    return v ?? fallback;
-  } catch {
-    return fallback;
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, mode);
+      const request = operation(transaction.objectStore(STORE_NAME));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error || new Error('IndexedDB transaction aborted'));
+      transaction.onerror = () => reject(transaction.error || new Error('IndexedDB transaction failed'));
+    });
+  } finally {
+    db.close();
   }
 }
 
-export function loadFS() {
+export async function loadFS() {
   if (typeof window === 'undefined') return { folders: [] };
+  const stored = await accessDatabase('readonly', (store) => store.get(LS_KEY));
+  if (stored !== undefined) {
+    if (!Array.isArray(stored?.folders)) throw new Error('保存データの形式が不正です');
+    return stored;
+  }
   const raw = window.localStorage.getItem(LS_KEY);
-  const data = safeParse(raw, { folders: [] });
-  if (!data?.folders) return { folders: [] };
+  if (raw === null) return { folders: [] };
+  const data = JSON.parse(raw);
+  if (!Array.isArray(data?.folders)) throw new Error('保存データの形式が不正です');
   return data;
 }
 
@@ -26,17 +57,11 @@ export function loadFS() {
  * 保存結果を返す（本番での切り分け用）
  * ok=false のとき reason に例外名/メッセージが入る
  */
-export function saveFS(next) {
+export async function saveFS(next) {
   if (typeof window === 'undefined') return { ok: false, reason: 'no-window' };
 
   try {
-    const json = JSON.stringify(next);
-    window.localStorage.setItem(LS_KEY, json);
-
-    // 念のため読み戻しチェック（まれな失敗検知）
-    const check = window.localStorage.getItem(LS_KEY);
-    if (!check) return { ok: false, reason: 'write-but-empty' };
-
+    await accessDatabase('readwrite', (store) => store.put(next, LS_KEY));
     return { ok: true };
   } catch (e) {
     console.error('[saveFS] failed:', e);

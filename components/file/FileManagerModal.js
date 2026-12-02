@@ -41,25 +41,33 @@ export default function FileManagerModal({
 
   const [newFolderName, setNewFolderName] = useState('');
   const [fileName, setFileName] = useState('');
+  const [busy, setBusy] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const importInputRef = useRef(null);
 
-  // ✅ openした瞬間に「ロード → 無ければdefault作成」を“ロード結果に対して”やる
   useEffect(() => {
     if (!open) return;
-
-    const loaded = loadFS() ?? { folders: [] };
-
-    let next = loaded;
-    if (!(loaded?.folders?.length > 0)) {
-      next = createFolder(loaded, 'default');
-      saveFS(next);
+    let cancelled = false;
+    async function initialize() {
+      setBusy(true);
+      setLoadError('');
+      try {
+        const loaded = await loadFS();
+        const next = loaded.folders.length > 0 ? loaded : createFolder(loaded, 'default');
+        if (!cancelled) {
+          setFS(next);
+          setActiveFolderId((prev) => prev ?? next.folders[0]?.id ?? null);
+        }
+      } catch (e) {
+        console.error('[loadFS] failed:', e);
+        if (!cancelled) setLoadError(`保存データの読み込みに失敗しました：${String(e?.message ?? e)}`);
+      } finally {
+        if (!cancelled) setBusy(false);
+      }
     }
-
-    setFS(next);
-
-    const firstId = next?.folders?.[0]?.id ?? null;
-    setActiveFolderId((prev) => prev ?? firstId);
+    initialize();
+    return () => { cancelled = true; };
   }, [open]);
 
   const folders = fs?.folders ?? [];
@@ -69,10 +77,23 @@ export default function FileManagerModal({
   }, [fs, activeFolderId]);
   const files = activeFolder?.files ?? [];
 
-  function commit(next) {
+  async function commit(next) {
     setFS(next);
-    const r = saveFS(next);
+    const r = await saveFS(next);
     if (!r?.ok) alert(`保存に失敗しました：${r?.reason || 'unknown'}`);
+    return r.ok;
+  }
+
+  async function runBusy(action) {
+    setBusy(true);
+    try {
+      await action();
+    } catch (e) {
+      console.error('[FileManagerModal] failed:', e);
+      alert(`操作に失敗しました：${String(e?.message ?? e)}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   // ===== Export / Import =====
@@ -93,7 +114,7 @@ export default function FileManagerModal({
     }
   }
 
-  function importJsonText(text) {
+  async function importJsonText(text) {
     const data = JSON.parse(String(text || '{}'));
 
     // 最低限の形式チェック
@@ -107,17 +128,17 @@ export default function FileManagerModal({
       files: Array.isArray(f?.files) ? f.files : [],
     }));
 
-    commit(data);
+    const saved = await commit(data);
     setActiveFolderId(data?.folders?.[0]?.id ?? null);
+    return saved;
   }
 
   function importJsonFile(file) {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = () => runBusy(async () => {
       try {
-        importJsonText(reader.result);
-        alert('インポートしました');
+        if (await importJsonText(reader.result)) alert('インポートしました');
       } catch (e) {
         console.error(e);
         alert('インポート失敗：JSON形式が不正です');
@@ -125,7 +146,7 @@ export default function FileManagerModal({
         // 同じファイルを連続で選べるようにリセット
         if (importInputRef.current) importInputRef.current.value = '';
       }
-    };
+    });
     reader.readAsText(file);
   }
 
@@ -136,18 +157,19 @@ export default function FileManagerModal({
       className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
       onPointerDown={(e) => {
         // 背景タップで閉じる（スマホ対応）
-        if (e.target === e.currentTarget) onClose?.();
+        if (!busy && e.target === e.currentTarget) onClose?.();
       }}
     >
       <div className="w-full max-w-4xl rounded-xl bg-white shadow-2xl overflow-hidden ring-1 ring-black/10">
         <div className="flex items-center justify-between border-b px-4 py-3 bg-white">
           <div className="font-semibold">{mode === 'save' ? '保存' : '開く'}</div>
-          <button className="rounded border px-3 py-1 text-sm hover:bg-gray-50 bg-white" onClick={onClose} type="button">
+          <button className="rounded border px-3 py-1 text-sm hover:bg-gray-50 bg-white" onClick={onClose} disabled={busy} type="button">
             閉じる
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-[260px_1fr] min-h-[420px]">
+        {loadError ? <div role="alert" className="p-3 text-sm text-red-700">{loadError}</div> : null}
+        <fieldset disabled={busy || !!loadError} className="grid grid-cols-1 md:grid-cols-[260px_1fr] min-h-[420px]">
           {/* 左：フォルダ */}
           <div className="border-r p-3 space-y-3 bg-white">
             <div className="text-xs font-semibold text-gray-600">フォルダ</div>
@@ -183,13 +205,13 @@ export default function FileManagerModal({
               <button
                 className="w-full rounded border px-2 py-1 text-sm hover:bg-gray-50 bg-white"
                 type="button"
-                onClick={() => {
+                onClick={() => runBusy(async () => {
                   const nm = (newFolderName || '新規フォルダ').trim();
                   const next = createFolder(fs, nm);
-                  commit(next);
+                  await commit(next);
                   setNewFolderName('');
                   setActiveFolderId(next.folders?.[0]?.id ?? null);
-                }}
+                })}
               >
                 フォルダ作成
               </button>
@@ -200,24 +222,24 @@ export default function FileManagerModal({
                 <button
                   className="flex-1 rounded border px-2 py-1 text-sm hover:bg-gray-50 bg-white"
                   type="button"
-                  onClick={() => {
+                  onClick={() => runBusy(async () => {
                     const nm = window.prompt('フォルダ名を入力', activeFolder.name || '');
                     if (nm == null) return;
                     const next = renameFolder(fs, activeFolder.id, nm.trim() || activeFolder.name);
-                    commit(next);
-                  }}
+                    await commit(next);
+                  })}
                 >
                   名前変更
                 </button>
                 <button
                   className="flex-1 rounded border px-2 py-1 text-sm hover:bg-gray-50 bg-white"
                   type="button"
-                  onClick={() => {
+                  onClick={() => runBusy(async () => {
                     if (!confirm('このフォルダを削除しますか？（中のファイルも消えます）')) return;
                     const next = deleteFolder(fs, activeFolder.id);
-                    commit(next);
+                    await commit(next);
                     setActiveFolderId(next.folders?.[0]?.id ?? null);
-                  }}
+                  })}
                 >
                   削除
                 </button>
@@ -247,17 +269,17 @@ export default function FileManagerModal({
                   <button
                     className="rounded border px-3 py-2 text-sm hover:bg-gray-50 bg-white"
                     type="button"
-                    onClick={() => {
+                    onClick={() => runBusy(async () => {
                       if (!activeFolder) return;
                       const payload = getCurrentPayload?.();
                       if (!payload) return;
 
                       const nm = (fileName || '新規ファイル').trim();
                       const next = createFileInFolder(fs, activeFolder.id, nm, payload);
-                      commit(next);
+                      if (!(await commit(next))) return;
                       setFileName('');
                       alert('保存しました');
-                    }}
+                    })}
                   >
                     新規保存
                   </button>
@@ -302,7 +324,7 @@ export default function FileManagerModal({
                           <button
                             className="rounded border px-2 py-1 text-sm hover:bg-gray-50 bg-white"
                             type="button"
-                            onClick={() => {
+                            onClick={() => runBusy(async () => {
                               if (!activeFolder) return;
                               if (!confirm(`「${f.name}」に上書き保存しますか？`)) return;
 
@@ -313,9 +335,8 @@ export default function FileManagerModal({
                               if (nm == null) return;
 
                               const next = overwriteFile(fs, activeFolder.id, f.id, nm.trim() || f.name, payload);
-                              commit(next);
-                              alert('上書き保存しました');
-                            }}
+                              if (await commit(next)) alert('上書き保存しました');
+                            })}
                           >
                             上書き
                           </button>
@@ -324,12 +345,12 @@ export default function FileManagerModal({
                         <button
                           className="rounded border px-2 py-1 text-sm hover:bg-gray-50 bg-white"
                           type="button"
-                          onClick={() => {
+                          onClick={() => runBusy(async () => {
                             if (!activeFolder) return;
                             if (!confirm(`「${f.name}」を削除しますか？`)) return;
                             const next = deleteFile(fs, activeFolder.id, f.id);
-                            commit(next);
-                          }}
+                            await commit(next);
+                          })}
                         >
                           削除
                         </button>
@@ -364,23 +385,23 @@ export default function FileManagerModal({
               <button
                 className="rounded border px-3 py-2 text-sm hover:bg-gray-50 bg-white"
                 type="button"
-                onClick={() => {
+                onClick={() => runBusy(async () => {
                   if (!confirm('保存データを全消去しますか？')) return;
                   const next = { folders: [] };
-                  commit(next);
+                  await commit(next);
                   setActiveFolderId(null);
-                }}
+                })}
               >
                 （危険）全消去
               </button>
 <button
   className="rounded border px-3 py-2 text-sm hover:bg-gray-50 bg-white"
   type="button"
-  onClick={async () => {
+  onClick={() => runBusy(async () => {
     try {
       const merged = await saveFSToServer(fs);
       setFS(merged);
-      const result = saveFS(merged);
+      const result = await saveFS(merged);
       if (!result?.ok) {
         alert(`サーバーには保存しましたが、この端末の保存に失敗しました：${result?.reason || 'unknown'}`);
         return;
@@ -389,7 +410,7 @@ export default function FileManagerModal({
     } catch (e) {
       alert(`サーバ同期失敗: ${String(e?.message ?? e)}`);
     }
-  }}
+  })}
 >
   サーバーへ追加保存
 </button>
@@ -397,12 +418,12 @@ export default function FileManagerModal({
 <button
   className="rounded border px-3 py-2 text-sm hover:bg-gray-50 bg-white"
   type="button"
-  onClick={async () => {
+  onClick={() => runBusy(async () => {
     try {
       const remote = await loadFSFromServer();
       const merged = mergeCadFS(remote, fs);
       setFS(merged);
-      const result = saveFS(merged);
+      const result = await saveFS(merged);
       if (!result?.ok) {
         alert(`サーバーのデータは読み込みましたが、この端末への保存に失敗しました：${result?.reason || 'unknown'}`);
         return;
@@ -412,14 +433,14 @@ export default function FileManagerModal({
     } catch (e) {
       alert(`サーバ読込失敗: ${String(e?.message ?? e)}`);
     }
-  }}
+  })}
 >
   サーバーと統合して読み込み
 </button>
 
             </div>
           </div>
-        </div>
+        </fieldset>
 
         <div className="border-t px-4 py-3 text-[11px] text-gray-500 bg-white">
           サーバーへの保存は既存データを消さずに追加します。別の端末では「サーバーと統合して読み込み」を押すと、サーバーと端末内のデータをまとめて表示します。
